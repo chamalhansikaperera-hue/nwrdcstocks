@@ -1,0 +1,456 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile and workspace preference for an authenticated Google user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address (owner-only PII)."
+        },
+        "activeWarehouseId": {
+          "type": "string",
+          "description": "Currently selected warehouse document ID."
+        },
+        "activeOperatorName": {
+          "type": "string",
+          "description": "Selected operator label used to tag stock transactions."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "Warehouse": {
+      "title": "Warehouse",
+      "description": "Shared real-time warehouse workspace supporting live multi-device sync.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Warehouse display name."
+        },
+        "joinCode": {
+          "type": "string",
+          "description": "Uppercase alphanumeric code used by team members to request access."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the creator who owns the warehouse."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (<= 50) of authorized member UIDs."
+        },
+        "adminUids": {
+          "type": "array",
+          "description": "Bounded list (<= 10) of authorized admin UIDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["name", "joinCode", "ownerId", "memberUids", "adminUids", "createdAt", "updatedAt"]
+    },
+    "WarehouseCode": {
+      "title": "WarehouseCode",
+      "description": "Direct-get lookup mapping an uppercase warehouse join code to its warehouse ID.",
+      "type": "object",
+      "properties": {
+        "warehouseId": {
+          "type": "string",
+          "description": "Target warehouse document ID."
+        },
+        "warehouseName": {
+          "type": "string",
+          "description": "Target warehouse name."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Warehouse owner UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["warehouseId", "warehouseName", "ownerId", "createdAt"]
+    },
+    "WarehouseMember": {
+      "title": "WarehouseMember",
+      "description": "Team member directory entry for a warehouse.",
+      "type": "object",
+      "properties": {
+        "memberUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the member."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Member display name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["ADMIN", "USER"],
+          "description": "Assigned role within the warehouse."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Warehouse owner UID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized warehouse member UIDs for fast list queries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["memberUid", "displayName", "role", "ownerId", "memberUids", "createdAt", "updatedAt"]
+    },
+    "JoinRequest": {
+      "title": "JoinRequest",
+      "description": "Pending request from a signed-in user to join a warehouse via its join code.",
+      "type": "object",
+      "properties": {
+        "requesterUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the requester."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Requester display name."
+        },
+        "joinCode": {
+          "type": "string",
+          "description": "Verified warehouse join code."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"],
+          "description": "Join request approval state."
+        },
+        "warehouseOwnerId": {
+          "type": "string",
+          "description": "Warehouse owner UID verified from WarehouseCode."
+        },
+        "adminUids": {
+          "type": "array",
+          "description": "Admin UIDs allowed to review this join request."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["requesterUid", "displayName", "joinCode", "status", "warehouseOwnerId", "adminUids", "createdAt", "updatedAt"]
+    },
+    "LocationMaster": {
+      "title": "LocationMaster",
+      "description": "Registered warehouse rack or bin location code.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Uppercase bin location code (e.g. A-01-01)."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Warehouse owner UID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized warehouse member UIDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["code", "ownerId", "memberUids", "createdAt", "updatedAt"]
+    },
+    "ArrivalBatch": {
+      "title": "ArrivalBatch",
+      "description": "Pending inbound arrival transit item awaiting putaway.",
+      "type": "object",
+      "properties": {
+        "partNumber": {
+          "type": "string",
+          "description": "Uppercase product part number."
+        },
+        "description": {
+          "type": "string",
+          "description": "Product description."
+        },
+        "wdr": {
+          "type": "string",
+          "description": "Warehouse batch / WDR identifier."
+        },
+        "expireDate": {
+          "type": "string",
+          "description": "Expiry date formatted as YYYY-MM-DD for FEFO sorting."
+        },
+        "quantity": {
+          "type": "integer",
+          "description": "Pending putaway quantity (> 0)."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Warehouse owner UID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized warehouse member UIDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["partNumber", "description", "wdr", "expireDate", "quantity", "ownerId", "memberUids", "createdAt", "updatedAt"]
+    },
+    "LiveStockItem": {
+      "title": "LiveStockItem",
+      "description": "Live warehouse inventory batch located at a specific bin for FEFO picking.",
+      "type": "object",
+      "properties": {
+        "location": {
+          "type": "string",
+          "description": "Uppercase warehouse location code."
+        },
+        "partNumber": {
+          "type": "string",
+          "description": "Uppercase product part number."
+        },
+        "description": {
+          "type": "string",
+          "description": "Product description."
+        },
+        "wdr": {
+          "type": "string",
+          "description": "Uppercase batch / WDR identifier."
+        },
+        "expireDate": {
+          "type": "string",
+          "description": "Expiry date formatted as YYYY-MM-DD for FEFO sorting."
+        },
+        "quantity": {
+          "type": "integer",
+          "description": "Available stock quantity (> 0)."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Warehouse owner UID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized warehouse member UIDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["location", "partNumber", "description", "wdr", "expireDate", "quantity", "ownerId", "memberUids", "createdAt", "updatedAt"]
+    },
+    "StockTransaction": {
+      "title": "StockTransaction",
+      "description": "Audit log record for an inbound putaway or outbound dispatch movement.",
+      "type": "object",
+      "properties": {
+        "partNumber": {
+          "type": "string",
+          "description": "Uppercase product part number."
+        },
+        "description": {
+          "type": "string",
+          "description": "Product description."
+        },
+        "wdr": {
+          "type": "string",
+          "description": "Uppercase batch / WDR identifier."
+        },
+        "expireDate": {
+          "type": "string",
+          "description": "Expiry date formatted as YYYY-MM-DD."
+        },
+        "quantity": {
+          "type": "integer",
+          "description": "Moved quantity (> 0)."
+        },
+        "location": {
+          "type": "string",
+          "description": "Uppercase warehouse location code."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["INBOUND", "OUTBOUND"],
+          "description": "Stock movement direction."
+        },
+        "operatorId": {
+          "type": "string",
+          "description": "Display label / Operator ID of the user who executed the transaction."
+        },
+        "actorUid": {
+          "type": "string",
+          "description": "Authenticated Firebase Auth UID of the user who recorded the transaction."
+        },
+        "timestampLabel": {
+          "type": "string",
+          "description": "Formatted timestamp string (YYYY-MM-DD HH:mm)."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Warehouse owner UID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized warehouse member UIDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["partNumber", "description", "wdr", "expireDate", "quantity", "location", "type", "operatorId", "actorUid", "timestampLabel", "ownerId", "memberUids", "createdAt", "updatedAt"]
+    },
+    "OperatorProfile": {
+      "title": "OperatorProfile",
+      "description": "Warehouse operator badge / shift tag configured by an admin for transaction attribution.",
+      "type": "object",
+      "properties": {
+        "operatorCode": {
+          "type": "string",
+          "description": "Unique operator ID badge (e.g. OP-01)."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Operator full name."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Warehouse owner UID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized warehouse member UIDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["operatorCode", "fullName", "ownerId", "memberUids", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and active warehouse selection."
+    },
+    "/warehouses/{warehouseId}": {
+      "schema": { "$ref": "#/entities/Warehouse" },
+      "description": "Shared warehouse workspace document with member and admin UID lists."
+    },
+    "/warehouseCodes/{code}": {
+      "schema": { "$ref": "#/entities/WarehouseCode" },
+      "description": "Direct-get join code lookup document."
+    },
+    "/warehouses/{warehouseId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/WarehouseMember" },
+      "description": "Connected Google team members in the warehouse."
+    },
+    "/warehouses/{warehouseId}/joinRequests/{requesterUid}": {
+      "schema": { "$ref": "#/entities/JoinRequest" },
+      "description": "Pending and processed join requests for team collaboration."
+    },
+    "/warehouses/{warehouseId}/locations/{locationId}": {
+      "schema": { "$ref": "#/entities/LocationMaster" },
+      "description": "Master list of warehouse bin locations."
+    },
+    "/warehouses/{warehouseId}/arrivals/{arrivalId}": {
+      "schema": { "$ref": "#/entities/ArrivalBatch" },
+      "description": "Pending inbound arrival transit batches."
+    },
+    "/warehouses/{warehouseId}/liveStock/{stockId}": {
+      "schema": { "$ref": "#/entities/LiveStockItem" },
+      "description": "Live inventory batches sorted by FEFO."
+    },
+    "/warehouses/{warehouseId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/StockTransaction" },
+      "description": "Inbound and outbound audit history records."
+    },
+    "/warehouses/{warehouseId}/operators/{operatorId}": {
+      "schema": { "$ref": "#/entities/OperatorProfile" },
+      "description": "Admin-managed operator shift tags."
+    }
+  }
+}

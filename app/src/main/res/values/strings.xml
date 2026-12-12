@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">Bulk Handling</string>
+    <string name="live_sync_badge">LIVE</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_in_subtitle">Real-time FEFO warehouse stock, inbound putaway, outbound picking, and live team sync across devices.</string>
+    <string name="tab_stock">Stock</string>
+    <string name="tab_inbound">Inbound</string>
+    <string name="tab_outbound">Outbound</string>
+    <string name="tab_uploads">Uploads</string>
+    <string name="tab_reports">Reports</string>
+    <string name="tab_live_stock">Live Stock</string>
+    <string name="tab_users">Users</string>
+    <string name="role_admin">ADMIN</string>
+    <string name="role_user">USER</string>
+    <string name="action_toggle_theme">Toggle dark or light theme</string>
+    <string name="action_reset_data">Reset operational data</string>
+    <string name="action_sign_out">Sign out</string>
+    <string name="action_switch_role">Switch Admin or Operator view</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_save">Save</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_remove">Remove</string>
+    <string name="all_locations">All Locations</string>
+    <string name="search_desc_or_part">Search Description or Part No...</string>
+    <string name="add_new_product">Add New Product</string>
+    <string name="fefo_first_badge">FEFO #1</string>
+    <string name="no_stock_found">No stock items found</string>
+    <string name="no_pending_arrivals">No pending arrival items</string>
+    <string name="no_outbound_stock">No stock items available for outbound</string>
+</resources>

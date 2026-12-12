@@ -1,0 +1,6 @@
+{
+  "name": "Bulk Handling",
+  "description": "Real-time FEFO warehouse bulk inventory app with live cloud sync, inbound putaway, outbound picking, CSV imports, and admin management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

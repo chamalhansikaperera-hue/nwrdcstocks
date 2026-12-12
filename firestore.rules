@@ -1,0 +1,529 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PRIMITIVE HELPERS
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidUidList(arr, maxLen) {
+      return arr is list &&
+             arr.size() >= 1 &&
+             arr.size() <= maxLen &&
+             arr[0] is string &&
+             arr[0].size() >= 1 &&
+             arr[0].size() <= 128;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // Parent Gate helpers (used ONLY in create / update / delete — NEVER in list)
+    function warehouseDoc(warehouseId) {
+      return get(/databases/$(database)/documents/warehouses/$(warehouseId)).data;
+    }
+
+    function isWarehouseMember(warehouseId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/warehouses/$(warehouseId)) &&
+             request.auth.uid in warehouseDoc(warehouseId).memberUids;
+    }
+
+    function isWarehouseAdmin(warehouseId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/warehouses/$(warehouseId)) &&
+             request.auth.uid in warehouseDoc(warehouseId).adminUids;
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION HELPERS (Anti-Update-Gap Blueprints)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+             (!('activeWarehouseId' in data) || (data.activeWarehouseId is string && data.activeWarehouseId.size() <= 128)) &&
+             (!('activeOperatorName' in data) || (data.activeOperatorName is string && data.activeOperatorName.size() <= 80));
+    }
+
+    function isValidWarehouse(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.joinCode is string && data.joinCode.size() >= 6 && data.joinCode.size() <= 12 &&
+             data.joinCode.matches('^[A-Z0-9]+$') &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidUidList(data.memberUids, 50) &&
+             isValidUidList(data.adminUids, 10) &&
+             (data.ownerId in data.memberUids) &&
+             (data.ownerId in data.adminUids);
+    }
+
+    function isValidWarehouseCode(data) {
+      return isValidId(data.warehouseId) &&
+             data.warehouseName is string && data.warehouseName.size() >= 1 && data.warehouseName.size() <= 100 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128;
+    }
+
+    function isValidWarehouseMember(data) {
+      return data.memberUid is string && data.memberUid.size() >= 1 && data.memberUid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.role is string && (data.role == 'ADMIN' || data.role == 'USER') &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidUidList(data.memberUids, 50);
+    }
+
+    function isValidJoinRequest(data) {
+      return data.requesterUid is string && data.requesterUid.size() >= 1 && data.requesterUid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.joinCode is string && data.joinCode.size() >= 6 && data.joinCode.size() <= 12 &&
+             data.joinCode.matches('^[A-Z0-9]+$') &&
+             data.status is string && (data.status == 'PENDING' || data.status == 'APPROVED' || data.status == 'REJECTED') &&
+             data.warehouseOwnerId is string && data.warehouseOwnerId.size() >= 1 && data.warehouseOwnerId.size() <= 128 &&
+             isValidUidList(data.adminUids, 10);
+    }
+
+    function isValidLocationMaster(data) {
+      return data.code is string && data.code.size() >= 1 && data.code.size() <= 60 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidUidList(data.memberUids, 50);
+    }
+
+    function isValidArrivalBatch(data) {
+      return data.partNumber is string && data.partNumber.size() >= 1 && data.partNumber.size() <= 80 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+             data.wdr is string && data.wdr.size() >= 1 && data.wdr.size() <= 80 &&
+             isValidDateString(data.expireDate) &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 10000000 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidUidList(data.memberUids, 50);
+    }
+
+    function isValidLiveStockItem(data) {
+      return data.location is string && data.location.size() >= 1 && data.location.size() <= 60 &&
+             data.partNumber is string && data.partNumber.size() >= 1 && data.partNumber.size() <= 80 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+             data.wdr is string && data.wdr.size() >= 1 && data.wdr.size() <= 80 &&
+             isValidDateString(data.expireDate) &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 10000000 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidUidList(data.memberUids, 50);
+    }
+
+    function isValidStockTransaction(data) {
+      return data.partNumber is string && data.partNumber.size() >= 1 && data.partNumber.size() <= 80 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+             data.wdr is string && data.wdr.size() >= 1 && data.wdr.size() <= 80 &&
+             isValidDateString(data.expireDate) &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 10000000 &&
+             data.location is string && data.location.size() >= 1 && data.location.size() <= 60 &&
+             data.type is string && (data.type == 'INBOUND' || data.type == 'OUTBOUND') &&
+             data.operatorId is string && data.operatorId.size() >= 1 && data.operatorId.size() <= 80 &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.timestampLabel is string && data.timestampLabel.size() >= 1 && data.timestampLabel.size() <= 40 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidUidList(data.memberUids, 50);
+    }
+
+    function isValidOperatorProfile(data) {
+      return data.operatorCode is string && data.operatorCode.size() >= 1 && data.operatorCode.size() <= 50 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidUidList(data.memberUids, 50);
+    }
+
+    // =========================================================================
+    // 1. OWNER-ONLY USER PROFILES (PII ISOLATED)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'activeWarehouseId', 'activeOperatorName', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeWarehouseId', 'activeOperatorName', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // =========================================================================
+    // 2. JOIN CODE LOOKUP (DIRECT GET ONLY — NO LIST SCRAPING)
+    // =========================================================================
+    match /warehouseCodes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(code) &&
+                       isValidWarehouseCode(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['warehouseId', 'warehouseName', 'ownerId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['warehouseId', 'warehouseName', 'ownerId', 'createdAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       existsAfter(/databases/$(database)/documents/warehouses/$(incoming().warehouseId)) &&
+                       getAfter(/databases/$(database)/documents/warehouses/$(incoming().warehouseId)).data.ownerId == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/warehouses/$(incoming().warehouseId)).data.joinCode == code;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() && isValidId(code) && existing().ownerId == request.auth.uid;
+    }
+
+    // =========================================================================
+    // 3. SHARED WAREHOUSES & SUBCOLLECTIONS
+    // =========================================================================
+    match /warehouses/{warehouseId} {
+      allow get: if isSignedIn() && isValidId(warehouseId) && (request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+      allow create: if isSignedIn() &&
+                       isValidId(warehouseId) &&
+                       isValidWarehouse(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().memberUids == [request.auth.uid] &&
+                       incoming().adminUids == [request.auth.uid] &&
+                       incoming().keys().hasAll(['name', 'joinCode', 'ownerId', 'memberUids', 'adminUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'joinCode', 'ownerId', 'memberUids', 'adminUids', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isSignedIn() &&
+                       isValidId(warehouseId) &&
+                       isValidWarehouse(incoming()) &&
+                       (request.auth.uid in existing().adminUids) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().joinCode == existing().joinCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'memberUids', 'adminUids', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(warehouseId) && existing().ownerId == request.auth.uid;
+
+      // -----------------------------------------------------------------------
+      // 3A. WAREHOUSE MEMBERS
+      // -----------------------------------------------------------------------
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(warehouseId) && isValidId(memberUid) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(memberUid) &&
+                         isValidWarehouseMember(incoming()) &&
+                         incoming().memberUid == memberUid &&
+                         incoming().keys().hasAll(['memberUid', 'displayName', 'role', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['memberUid', 'displayName', 'role', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         (
+                           (
+                             isWarehouseAdmin(warehouseId) &&
+                             incoming().ownerId == warehouseDoc(warehouseId).ownerId
+                           ) ||
+                           (
+                             memberUid == request.auth.uid &&
+                             incoming().ownerId == request.auth.uid &&
+                             incoming().role == 'ADMIN' &&
+                             incoming().memberUids == [request.auth.uid] &&
+                             existsAfter(/databases/$(database)/documents/warehouses/$(warehouseId)) &&
+                             getAfter(/databases/$(database)/documents/warehouses/$(warehouseId)).data.ownerId == request.auth.uid
+                           )
+                         );
+
+        allow update: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(memberUid) &&
+                         isValidWarehouseMember(incoming()) &&
+                         incoming().memberUid == existing().memberUid &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isWarehouseAdmin(warehouseId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(memberUid) &&
+                         isWarehouseAdmin(warehouseId) &&
+                         memberUid != existing().ownerId;
+      }
+
+      // -----------------------------------------------------------------------
+      // 3B. JOIN REQUESTS
+      // -----------------------------------------------------------------------
+      match /joinRequests/{requesterUid} {
+        allow get: if isSignedIn() &&
+                      isValidId(warehouseId) &&
+                      isValidId(requesterUid) &&
+                      (request.auth.uid == requesterUid || request.auth.uid in existing().adminUids);
+
+        allow list: if isSignedIn() && (request.auth.uid in existing().adminUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(requesterUid) &&
+                         request.auth.uid == requesterUid &&
+                         isValidJoinRequest(incoming()) &&
+                         incoming().requesterUid == request.auth.uid &&
+                         incoming().status == 'PENDING' &&
+                         incoming().keys().hasAll(['requesterUid', 'displayName', 'joinCode', 'status', 'warehouseOwnerId', 'adminUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['requesterUid', 'displayName', 'joinCode', 'status', 'warehouseOwnerId', 'adminUids', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         exists(/databases/$(database)/documents/warehouseCodes/$(incoming().joinCode)) &&
+                         get(/databases/$(database)/documents/warehouseCodes/$(incoming().joinCode)).data.warehouseId == warehouseId &&
+                         get(/databases/$(database)/documents/warehouseCodes/$(incoming().joinCode)).data.ownerId == incoming().warehouseOwnerId &&
+                         incoming().adminUids == [incoming().warehouseOwnerId];
+
+        allow update: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(requesterUid) &&
+                         isValidJoinRequest(incoming()) &&
+                         incoming().requesterUid == existing().requesterUid &&
+                         incoming().joinCode == existing().joinCode &&
+                         incoming().warehouseOwnerId == existing().warehouseOwnerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         (
+                           (
+                             isWarehouseAdmin(warehouseId) &&
+                             existing().status == 'PENDING' &&
+                             (incoming().status == 'APPROVED' || incoming().status == 'REJECTED') &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                           ) ||
+                           (
+                             isWarehouseAdmin(warehouseId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['adminUids', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(requesterUid) &&
+                         (request.auth.uid == requesterUid || isWarehouseAdmin(warehouseId));
+      }
+
+      // -----------------------------------------------------------------------
+      // 3C. LOCATION MASTER
+      // -----------------------------------------------------------------------
+      match /locations/{locationId} {
+        allow get: if isSignedIn() && isValidId(warehouseId) && isValidId(locationId) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(locationId) &&
+                         isValidLocationMaster(incoming()) &&
+                         incoming().keys().hasAll(['code', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['code', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isWarehouseMember(warehouseId) &&
+                         incoming().ownerId == warehouseDoc(warehouseId).ownerId &&
+                         incoming().memberUids == warehouseDoc(warehouseId).memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(locationId) &&
+                         isValidLocationMaster(incoming()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isWarehouseAdmin(warehouseId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['code', 'memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(warehouseId) && isValidId(locationId) && isWarehouseAdmin(warehouseId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 3D. ARRIVAL TRANSIT BATCHES
+      // -----------------------------------------------------------------------
+      match /arrivals/{arrivalId} {
+        allow get: if isSignedIn() && isValidId(warehouseId) && isValidId(arrivalId) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(arrivalId) &&
+                         isValidArrivalBatch(incoming()) &&
+                         incoming().keys().hasAll(['partNumber', 'description', 'wdr', 'expireDate', 'quantity', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['partNumber', 'description', 'wdr', 'expireDate', 'quantity', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isWarehouseAdmin(warehouseId) &&
+                         incoming().ownerId == warehouseDoc(warehouseId).ownerId &&
+                         incoming().memberUids == warehouseDoc(warehouseId).memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(arrivalId) &&
+                         isValidArrivalBatch(incoming()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         (
+                           // Action 1: Admin full edit or team memberUids sync
+                           (
+                             isWarehouseAdmin(warehouseId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['partNumber', 'description', 'wdr', 'expireDate', 'quantity', 'memberUids', 'updatedAt'])
+                           ) ||
+                           // Action 2: Operator partial inbound putaway deduction
+                           (
+                             isWarehouseMember(warehouseId) &&
+                             incoming().quantity < existing().quantity &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(warehouseId) && isValidId(arrivalId) && isWarehouseMember(warehouseId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 3E. LIVE STOCK (FEFO)
+      // -----------------------------------------------------------------------
+      match /liveStock/{stockId} {
+        allow get: if isSignedIn() && isValidId(warehouseId) && isValidId(stockId) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(stockId) &&
+                         isValidLiveStockItem(incoming()) &&
+                         incoming().keys().hasAll(['location', 'partNumber', 'description', 'wdr', 'expireDate', 'quantity', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['location', 'partNumber', 'description', 'wdr', 'expireDate', 'quantity', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isWarehouseMember(warehouseId) &&
+                         incoming().ownerId == warehouseDoc(warehouseId).ownerId &&
+                         incoming().memberUids == warehouseDoc(warehouseId).memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(stockId) &&
+                         isValidLiveStockItem(incoming()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         (
+                           // Action 1: Admin full edit or team memberUids sync
+                           (
+                             isWarehouseAdmin(warehouseId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['location', 'partNumber', 'description', 'wdr', 'expireDate', 'quantity', 'memberUids', 'updatedAt'])
+                           ) ||
+                           // Action 2: Operator quantity adjustment (inbound merge or outbound deduction)
+                           (
+                             isWarehouseMember(warehouseId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(warehouseId) && isValidId(stockId) && isWarehouseMember(warehouseId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 3F. TRANSACTIONS (INBOUND & OUTBOUND REPORTS)
+      // -----------------------------------------------------------------------
+      match /transactions/{transactionId} {
+        allow get: if isSignedIn() && isValidId(warehouseId) && isValidId(transactionId) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(transactionId) &&
+                         isValidStockTransaction(incoming()) &&
+                         incoming().actorUid == request.auth.uid &&
+                         incoming().keys().hasAll(['partNumber', 'description', 'wdr', 'expireDate', 'quantity', 'location', 'type', 'operatorId', 'actorUid', 'timestampLabel', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['partNumber', 'description', 'wdr', 'expireDate', 'quantity', 'location', 'type', 'operatorId', 'actorUid', 'timestampLabel', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isWarehouseMember(warehouseId) &&
+                         incoming().ownerId == warehouseDoc(warehouseId).ownerId &&
+                         incoming().memberUids == warehouseDoc(warehouseId).memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(transactionId) &&
+                         isValidStockTransaction(incoming()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().actorUid == existing().actorUid &&
+                         incoming().type == existing().type &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isWarehouseAdmin(warehouseId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['partNumber', 'description', 'wdr', 'expireDate', 'quantity', 'location', 'operatorId', 'memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(warehouseId) && isValidId(transactionId) && isWarehouseAdmin(warehouseId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 3G. OPERATOR PROFILES (SHIFT TAGS)
+      // -----------------------------------------------------------------------
+      match /operators/{operatorId} {
+        allow get: if isSignedIn() && isValidId(warehouseId) && isValidId(operatorId) && (request.auth.uid in existing().memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(operatorId) &&
+                         isValidOperatorProfile(incoming()) &&
+                         incoming().keys().hasAll(['operatorCode', 'fullName', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['operatorCode', 'fullName', 'ownerId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isWarehouseAdmin(warehouseId) &&
+                         incoming().ownerId == warehouseDoc(warehouseId).ownerId &&
+                         incoming().memberUids == warehouseDoc(warehouseId).memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(operatorId) &&
+                         isValidOperatorProfile(incoming()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isWarehouseAdmin(warehouseId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['operatorCode', 'fullName', 'memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(warehouseId) && isValidId(operatorId) && isWarehouseAdmin(warehouseId);
+      }
+    }
+  }
+}
